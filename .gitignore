@@ -1,0 +1,35 @@
+# --- STM32CubeIDE (Eclipse) Specific ---
+*.o
+*.su
+*.d
+*.crf
+*.htm
+*.dep
+*.lnp
+*.map
+*.lst
+*.axf
+*.elf
+*.bin
+*.hex
+*.tmp
+
+# 빌드 결과물 폴더 제외
+Debug/
+Release/
+
+# --- 로컬 설정 및 임시 파일 ---
+.settings/
+.cache/
+*.launch
+*.user
+.history/
+
+# --- CubeMX 관련 ---
+# .ioc 파일은 반드시 포함되어야 하며, 아래는 하드웨어 설정 시 생기는 백업 파일들입니다.
+*.bak
+*.ucf
+
+# --- OS 및 기타 ---
+.DS_Store
+Thumbs.db
