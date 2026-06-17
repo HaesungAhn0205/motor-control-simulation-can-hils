@@ -1,6 +1,6 @@
 /**
   ******************************************************************************
-  * @file    stm32f0xx_hal_can.h
+  * @file    stm32f4xx_hal_can.h
   * @author  MCD Application Team
   * @brief   Header file of CAN HAL module.
   ******************************************************************************
@@ -17,21 +17,21 @@
   */
 
 /* Define to prevent recursive inclusion -------------------------------------*/
-#ifndef STM32F0xx_HAL_CAN_H
-#define STM32F0xx_HAL_CAN_H
+#ifndef STM32F4xx_HAL_CAN_H
+#define STM32F4xx_HAL_CAN_H
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 /* Includes ------------------------------------------------------------------*/
-#include "stm32f0xx_hal_def.h"
+#include "stm32f4xx_hal_def.h"
 
-/** @addtogroup STM32F0xx_HAL_Driver
+/** @addtogroup STM32F4xx_HAL_Driver
   * @{
   */
 
-#if defined (CAN)
+#if defined (CAN1)
 /** @addtogroup CAN
   * @{
   */
@@ -126,7 +126,10 @@ typedef struct
                                        This parameter can be a value of @ref CAN_filter_FIFO */
 
   uint32_t FilterBank;            /*!< Specifies the filter bank which will be initialized.
-                                       This parameter mus be a number between Min_Data = 0 and Max_Data = 13. */
+                                       For single CAN instance(14 dedicated filter banks),
+                                       this parameter must be a number between Min_Data = 0 and Max_Data = 13.
+                                       For dual CAN instances(28 filter banks shared),
+                                       this parameter must be a number between Min_Data = 0 and Max_Data = 27. */
 
   uint32_t FilterMode;            /*!< Specifies the filter mode to be initialized.
                                        This parameter can be a value of @ref CAN_filter_mode */
@@ -138,9 +141,11 @@ typedef struct
                                        This parameter can be a value of @ref CAN_filter_activation */
 
   uint32_t SlaveStartFilterBank;  /*!< Select the start filter bank for the slave CAN instance.
-                                       STM32F0xx devices don't support slave CAN instance (dual CAN). Therefore
-                                       this parameter is meaningless but it has been kept for compatibility across
-                                       STM32 families. */
+                                       For single CAN instances, this parameter is meaningless.
+                                       For dual CAN instances, all filter banks with lower index are assigned to master
+                                       CAN instance, whereas all filter banks with greater index are assigned to slave
+                                       CAN instance.
+                                       This parameter must be a number between Min_Data = 0 and Max_Data = 27. */
 
 } CAN_FilterTypeDef;
 
@@ -800,6 +805,7 @@ HAL_StatusTypeDef HAL_CAN_ResetError(CAN_HandleTypeDef *hcan);
                          ((BS2) == CAN_BS2_7TQ) || ((BS2) == CAN_BS2_8TQ))
 #define IS_CAN_PRESCALER(PRESCALER) (((PRESCALER) >= 1U) && ((PRESCALER) <= 1024U))
 #define IS_CAN_FILTER_ID_HALFWORD(HALFWORD) ((HALFWORD) <= 0xFFFFU)
+#define IS_CAN_FILTER_BANK_DUAL(BANK) ((BANK) <= 27U)
 #define IS_CAN_FILTER_BANK_SINGLE(BANK) ((BANK) <= 13U)
 #define IS_CAN_FILTER_MODE(MODE) (((MODE) == CAN_FILTERMODE_IDMASK) || \
                                   ((MODE) == CAN_FILTERMODE_IDLIST))
@@ -839,7 +845,7 @@ HAL_StatusTypeDef HAL_CAN_ResetError(CAN_HandleTypeDef *hcan);
   */
 
 
-#endif /* CAN */
+#endif /* CAN1 */
 /**
   * @}
   */
@@ -848,4 +854,4 @@ HAL_StatusTypeDef HAL_CAN_ResetError(CAN_HandleTypeDef *hcan);
 }
 #endif
 
-#endif /* STM32F0xx_HAL_CAN_H */
+#endif /* STM32F4xx_HAL_CAN_H */

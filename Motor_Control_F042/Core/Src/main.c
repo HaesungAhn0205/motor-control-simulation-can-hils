@@ -40,29 +40,30 @@
 /* USER CODE END PM */
 
 /* Private variables ---------------------------------------------------------*/
-CAN_HandleTypeDef hcan;
-
 TIM_HandleTypeDef htim1;
 TIM_HandleTypeDef htim3;
 
 UART_HandleTypeDef huart2;
 
 /* USER CODE BEGIN PV */
-CAN_RxHeaderTypeDef rxHeader;
-CAN_TxHeaderTypeDef txHeader;
-uint8_t rxData[8];
-uint8_t txData[8];
-uint32_t txMailbox;
+// Tacho 캡처를 위한 변수들
+uint32_t tacho_val1 = 0;
+uint32_t tacho_val2 = 0;
+uint32_t difference = 0;
+uint8_t  is_first_capture = 0;
+uint32_t capture_freq = 0;
+uint32_t actual_rpm = 0;
 
-uint32_t ic_val1 = 0, ic_val2 = 0;
-uint32_t diff = 0;
-uint16_t current_rpm = 0;
+// PWM 상한선 매핑 (ARR 값)
+#define PWM_PERIOD_MAX 25000
+
+// F446으로부터 수신했다고 가정할 가상의 듀티비 지령 변수 (0 ~ 100)
+volatile uint8_t target_duty_percent = 0;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
 void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
-static void MX_CAN_Init(void);
 static void MX_TIM1_Init(void);
 static void MX_TIM3_Init(void);
 static void MX_USART2_UART_Init(void);
@@ -104,41 +105,38 @@ int main(void)
 
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
-  MX_CAN_Init();
   MX_TIM1_Init();
   MX_TIM3_Init();
   MX_USART2_UART_Init();
   /* USER CODE BEGIN 2 */
-  /* 1. CAN 필터 설정 (모든 메시지 수용) */
-  CAN_FilterTypeDef sFilterConfig;
-  sFilterConfig.FilterBank = 0;
-  sFilterConfig.FilterMode = CAN_FILTERMODE_IDMASK;
-  sFilterConfig.FilterScale = CAN_FILTERSCALE_32BIT;
-  sFilterConfig.FilterIdHigh = 0x0000;
-  sFilterConfig.FilterIdLow = 0x0000;
-  sFilterConfig.FilterMaskIdHigh = 0x0000;
-  sFilterConfig.FilterMaskIdLow = 0x0000;
-  sFilterConfig.FilterFIFOAssignment = CAN_RX_FIFO0;
-  sFilterConfig.FilterActivation = ENABLE;
-  HAL_CAN_ConfigFilter(&hcan, &sFilterConfig);
+  // 1. TIM1 CH1에서 PWM 출력 시작
+  if (HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1) != HAL_OK) {
+      Error_Handler();
+  }
 
-  /* 2. 장치 시작 */
-  HAL_CAN_Start(&hcan); // CAN 시작
-  HAL_CAN_ActivateNotification(&hcan, CAN_IT_RX_FIFO0_MSG_PENDING); // 수신 인터럽트 활성화
-  HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1); // PWM 시작
-  HAL_TIM_IC_Start_IT(&htim3, TIM_CHANNEL_1); // Input Capture 인터럽트 시작
+  // 2. TIM3 CH1에서 인터럽트 기반 Input Capture(Tacho 입력) 시작
+  if (HAL_TIM_IC_Start_IT(&htim3, TIM_CHANNEL_1) != HAL_OK) {
+      Error_Handler();
+  }
 
-  // TX 헤더 설정
-  txHeader.StdId = 0x101; // Node 1의 ID
-  txHeader.DLC = 2; // RPM 데이터 2바이트
-  txHeader.IDE = CAN_ID_STD;
-  txHeader.RTR = CAN_RTR_DATA;
+  // 초기 상태는 팬 정지 (Pulse = 0)
+  __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, 0);
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
   while (1)
   {
+	  // 테스트용 시나리오: 듀티비 변경 순환
+	  target_duty_percent = 80; // 80% 지령
+	  uint32_t pulse = (PWM_PERIOD_MAX * target_duty_percent) / 100;
+	  __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, pulse);
+	  HAL_Delay(5000);
+
+	  target_duty_percent = 40; // 40% 지령
+	  pulse = (PWM_PERIOD_MAX * target_duty_percent) / 100;
+	  __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, pulse);
+	  HAL_Delay(5000);
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
@@ -158,12 +156,10 @@ void SystemClock_Config(void)
   /** Initializes the RCC Oscillators according to the specified parameters
   * in the RCC_OscInitTypeDef structure.
   */
-  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSI48;
-  RCC_OscInitStruct.HSI48State = RCC_HSI48_ON;
-  RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
-  RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSI48;
-  RCC_OscInitStruct.PLL.PLLMUL = RCC_PLL_MUL2;
-  RCC_OscInitStruct.PLL.PREDIV = RCC_PREDIV_DIV2;
+  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSI;
+  RCC_OscInitStruct.HSIState = RCC_HSI_ON;
+  RCC_OscInitStruct.HSICalibrationValue = RCC_HSICALIBRATION_DEFAULT;
+  RCC_OscInitStruct.PLL.PLLState = RCC_PLL_NONE;
   if (HAL_RCC_OscConfig(&RCC_OscInitStruct) != HAL_OK)
   {
     Error_Handler();
@@ -173,51 +169,14 @@ void SystemClock_Config(void)
   */
   RCC_ClkInitStruct.ClockType = RCC_CLOCKTYPE_HCLK|RCC_CLOCKTYPE_SYSCLK
                               |RCC_CLOCKTYPE_PCLK1;
-  RCC_ClkInitStruct.SYSCLKSource = RCC_SYSCLKSOURCE_PLLCLK;
+  RCC_ClkInitStruct.SYSCLKSource = RCC_SYSCLKSOURCE_HSI;
   RCC_ClkInitStruct.AHBCLKDivider = RCC_SYSCLK_DIV1;
   RCC_ClkInitStruct.APB1CLKDivider = RCC_HCLK_DIV1;
 
-  if (HAL_RCC_ClockConfig(&RCC_ClkInitStruct, FLASH_LATENCY_1) != HAL_OK)
+  if (HAL_RCC_ClockConfig(&RCC_ClkInitStruct, FLASH_LATENCY_0) != HAL_OK)
   {
     Error_Handler();
   }
-}
-
-/**
-  * @brief CAN Initialization Function
-  * @param None
-  * @retval None
-  */
-static void MX_CAN_Init(void)
-{
-
-  /* USER CODE BEGIN CAN_Init 0 */
-
-  /* USER CODE END CAN_Init 0 */
-
-  /* USER CODE BEGIN CAN_Init 1 */
-
-  /* USER CODE END CAN_Init 1 */
-  hcan.Instance = CAN;
-  hcan.Init.Prescaler = 6;
-  hcan.Init.Mode = CAN_MODE_NORMAL;
-  hcan.Init.SyncJumpWidth = CAN_SJW_1TQ;
-  hcan.Init.TimeSeg1 = CAN_BS1_13TQ;
-  hcan.Init.TimeSeg2 = CAN_BS2_2TQ;
-  hcan.Init.TimeTriggeredMode = DISABLE;
-  hcan.Init.AutoBusOff = DISABLE;
-  hcan.Init.AutoWakeUp = DISABLE;
-  hcan.Init.AutoRetransmission = DISABLE;
-  hcan.Init.ReceiveFifoLocked = DISABLE;
-  hcan.Init.TransmitFifoPriority = DISABLE;
-  if (HAL_CAN_Init(&hcan) != HAL_OK)
-  {
-    Error_Handler();
-  }
-  /* USER CODE BEGIN CAN_Init 2 */
-
-  /* USER CODE END CAN_Init 2 */
-
 }
 
 /**
@@ -243,7 +202,7 @@ static void MX_TIM1_Init(void)
   htim1.Instance = TIM1;
   htim1.Init.Prescaler = 47;
   htim1.Init.CounterMode = TIM_COUNTERMODE_UP;
-  htim1.Init.Period = 39;
+  htim1.Init.Period = 24999;
   htim1.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
   htim1.Init.RepetitionCounter = 0;
   htim1.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
@@ -307,6 +266,7 @@ static void MX_TIM3_Init(void)
 
   /* USER CODE END TIM3_Init 0 */
 
+  TIM_ClockConfigTypeDef sClockSourceConfig = {0};
   TIM_MasterConfigTypeDef sMasterConfig = {0};
   TIM_IC_InitTypeDef sConfigIC = {0};
 
@@ -314,11 +274,20 @@ static void MX_TIM3_Init(void)
 
   /* USER CODE END TIM3_Init 1 */
   htim3.Instance = TIM3;
-  htim3.Init.Prescaler = 0;
+  htim3.Init.Prescaler = 47;
   htim3.Init.CounterMode = TIM_COUNTERMODE_UP;
   htim3.Init.Period = 65535;
   htim3.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
   htim3.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+  if (HAL_TIM_Base_Init(&htim3) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sClockSourceConfig.ClockSource = TIM_CLOCKSOURCE_INTERNAL;
+  if (HAL_TIM_ConfigClockSource(&htim3, &sClockSourceConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
   if (HAL_TIM_IC_Init(&htim3) != HAL_OK)
   {
     Error_Handler();
@@ -399,28 +368,42 @@ static void MX_GPIO_Init(void)
 }
 
 /* USER CODE BEGIN 4 */
-void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan){
-	if(HAL_CAN_GetRxMessage(hcan, CAN_RX_FIFO0, &rxHeader, rxData) == HAL_OK){
-		if (rxHeader.StdId == 0x100){
-			__HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, rxData[0]);
-		}
-	}
-}
+void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef *htim)
+{
+    if (htim->Instance == TIM3)
+    {
+        if (htim->Channel == HAL_TIM_ACTIVE_CHANNEL_1)
+        {
+            if (is_first_capture == 0) // 첫 번째 에지 검출
+            {
+                tacho_val1 = HAL_TIM_ReadCapturedValue(htim, TIM_CHANNEL_1);
+                is_first_capture = 1;
+            }
+            else // 두 번째 에지 검출 (주기 완성)
+            {
+                tacho_val2 = HAL_TIM_ReadCapturedValue(htim, TIM_CHANNEL_1);
 
-void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef *htim){
-	if (htim->Instance == TIM3){
-		ic_val2 = HAL_TIM_ReadCapturedValue(htim, TIM_CHANNEL_1);
-		diff = (ic_val2 > ic_val1) ? (ic_val2 - ic_val1) : (0xFFFF - ic_val1 + ic_val2);
+                // 타이머 오버플로우 예외 처리 계산
+                if (tacho_val2 >= tacho_val1) {
+                    difference = tacho_val2 - tacho_val1;
+                }
+                else {
+                    difference = (65535 - tacho_val1) + tacho_val2;
+                }
 
-		if(diff != 0){
-			current_rpm = (uint16_t)(60 * 100000 / (diff * 2));
+                // 펄스의 주파수 계산 (TIM3 기본 주파수 = 1MHz = 1,000,000Hz)
+                if (difference > 0)
+                {
+                    capture_freq = 1000000 / difference;
 
-			txData[0] = (uint8_t)(current_rpm >> 8);
-			txData[1] = (uint8_t)(current_rpm & 0xFF);
-			HAL_CAN_AddTxMessage(&hcan, &txHeader, txData, &txMailbox);
-		}
-		ic_val1 = ic_val2;
-	}
+                    // 표준 4핀 팬 공식: RPM = (주파수 * 60) / 2
+                    actual_rpm = (capture_freq * 60) / 2;
+                }
+
+                is_first_capture = 0; // 다음 측정을 위해 초기화
+            }
+        }
+    }
 }
 /* USER CODE END 4 */
 
